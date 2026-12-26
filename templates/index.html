@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sudoku SAT Solver (DPLL)</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: #f4f6f9; color: #1f2937; display: flex; flex-direction: column; align-items: center; padding: 24px 12px; margin: 0; }
+    h1 { margin: 0 0 6px; font-size: 1.6rem; color: #111827; }
+    p.sub { margin: 0 0 18px; color: #4b5563; font-size: 0.95rem; text-align: center; }
+    .board { display: grid; grid-template-columns: repeat(9, 42px); grid-template-rows: repeat(9, 42px); border: 3px solid #1f2937; background: #fff; }
+    .cell { width: 42px; height: 42px; text-align: center; font-size: 1.15rem; font-weight: 600; border: 1px solid #d1d5db; outline: none; color: #111827; }
+    .cell.given { background: #eef2ff; color: #1e3a8a; }
+    .cell.solved { color: #059669; }
+    .cell:focus { background: #dbeafe; }
+    .b-right { border-right: 2.5px solid #1f2937 !important; }
+    .b-bottom { border-bottom: 2.5px solid #1f2937 !important; }
+    .controls { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+    button { padding: 10px 18px; border: none; border-radius: 6px; font-size: 0.95rem; font-weight: 600; cursor: pointer; transition: 0.15s; }
+    .btn-solve { background: #2563eb; color: #fff; }
+    .btn-solve:hover { background: #1d4ed8; }
+    .btn-clear { background: #e5e7eb; color: #1f2937; }
+    .btn-clear:hover { background: #d1d5db; }
+    #status { margin-top: 14px; font-weight: 600; min-height: 22px; }
+    .stats { margin-top: 10px; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px 16px; font-size: 0.9rem; display: none; max-width: 390px; width: 100%; }
+  </style>
+</head>
+<body>
+  <h1>Sudoku SAT Solver</h1>
+  <p class="sub">Powered by a pure-Python DPLL Boolean Satisfiability (SAT) engine</p>
+  <div id="board" class="board"></div>
+  <div class="controls">
+    <button class="btn-solve" onclick="solveBoard()">Solve with SAT</button>
+    <button class="btn-clear" onclick="clearBoard()">Clear Board</button>
+    <button class="btn-clear" onclick="loadSample()">Load Sample</button>
+  </div>
+  <div id="status"></div>
+  <div id="stats" class="stats"></div>
+
+  <script>
+    const DEFAULT_PUZZLE = {{ default_puzzle | tojson }};
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+    const statsEl = document.getElementById("stats");
+
+    function renderBoard(grid, original = null) {
+      boardEl.innerHTML = "";
+      for (let r = 0; r < 9; r++) {
+        for (let c = 0; c < 9; c++) {
+          const input = document.createElement("input");
+          input.type = "text";
+          input.maxLength = 1;
+          input.className = "cell";
+          if (c === 2 || c === 5) input.classList.add("b-right");
+          if (r === 2 || r === 5) input.classList.add("b-bottom");
+          const val = grid[r][c];
+          if (val !== 0) {
+            input.value = val;
+            if (original && original[r][c] === 0) input.classList.add("solved");
+            else input.classList.add("given");
+          }
+          input.addEventListener("input", () => {
+            input.value = input.value.replace(/[^1-9]/g, "");
+          });
+          boardEl.appendChild(input);
+        }
+      }
+    }
+
+    function readBoard() {
+      const inputs = boardEl.querySelectorAll("input");
+      const grid = [];
+      for (let r = 0; r < 9; r++) {
+        const row = [];
+        for (let c = 0; c < 9; c++) {
+          const v = inputs[r * 9 + c].value.trim();
+          row.push(v === "" ? 0 : parseInt(v, 10));
+        }
+        grid.push(row);
+      }
+      return grid;
+    }
+
+    async function solveBoard() {
+      const current = readBoard();
+      statusEl.textContent = "Solving CNF formula...";
+      statusEl.style.color = "#2563eb";
+      statsEl.style.display = "none";
+
+      try {
+        const res = await fetch("/solve", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ board: current })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          statusEl.textContent = "Error: " + data.error;
+          statusEl.style.color = "#dc2626";
+          return;
+        }
+        if (data.status === "SAT") {
+          renderBoard(data.solution, current);
+          statusEl.textContent = "SATISFIABLE — Solution found!";
+          statusEl.style.color = "#059669";
+        } else {
+          statusEl.textContent = "UNSATISFIABLE — No valid solution exists.";
+          statusEl.style.color = "#dc2626";
+        }
+        const s = data.stats;
+        statsEl.innerHTML = `<strong>SAT Solver Stats:</strong><br>
+          Variables: ${s.variables} | Clauses: ${s.clauses}<br>
+          Unit Propagations: ${s.propagations} | Decisions: ${s.decisions} | Backtracks: ${s.backtracks}`;
+        statsEl.style.display = "block";
+      } catch (err) {
+        statusEl.textContent = "Request failed: " + err.message;
+        statusEl.style.color = "#dc2626";
+      }
+    }
+
+    function clearBoard() {
+      renderBoard(Array.from({ length: 9 }, () => Array(9).fill(0)));
+      statusEl.textContent = "";
+      statsEl.style.display = "none";
+    }
+
+    function loadSample() {
+      renderBoard(DEFAULT_PUZZLE);
+      statusEl.textContent = "";
+      statsEl.style.display = "none";
+    }
+
+    loadSample();
+  </script>
+</body>
+</html>
